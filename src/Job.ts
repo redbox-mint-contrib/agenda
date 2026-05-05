@@ -36,7 +36,7 @@ export class Job<DATA = unknown | void> {
 			try {
 				this.forkedChild.send('cancel');
 				console.info('canceled child', this.attrs.name, this.attrs._id);
-			} catch (err) {
+			} catch {
 				console.log('cannot send cancel to child');
 			}
 		}
@@ -407,7 +407,7 @@ export class Job<DATA = unknown | void> {
 						if (typeof message === 'string') {
 							try {
 								childError = JSON.parse(message);
-							} catch (errJson) {
+							} catch {
 								childError = message;
 							}
 						} else {

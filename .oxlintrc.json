@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": {
+    "correctness": "error",
+    "suspicious": "off"
+  },
+  "plugins": ["typescript", "import", "node", "oxc"],
+  "ignorePatterns": ["dist/**", "node_modules/**", "docs/agenda/**"],
+  "rules": {
+    "no-underscore-dangle": "off"
+  },
+  "overrides": [
+    {
+      "files": ["test/**/*.ts"],
+      "rules": {
+        "typescript/no-unused-expressions": "off"
+      }
+    }
+  ]
+}

@@ -255,15 +255,15 @@ describe('JobProcessor', () => {
 		await agenda.start();
 
 		let runningJobs = 0;
-		const allJobsStarted = new Promise(async resolve => {
+		const allJobsStarted = (async () => {
 			do {
 				runningJobs = (await agenda.getRunningStats()).runningJobs as number;
 				await new Promise(wait => {
 					setTimeout(wait, 50);
 				});
 			} while (runningJobs < 90); // @todo Why not 100?
-			resolve('all started');
-		});
+			return 'all started';
+		})();
 
 		expect(
 			await Promise.race([

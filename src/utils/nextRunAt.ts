@@ -1,4 +1,3 @@
-/* eslint-disable import/first */
 import { DateTime } from 'luxon';
 import * as date from 'date.js';
 import * as debug from 'debug';

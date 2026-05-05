@@ -18,8 +18,8 @@
     "prepublishOnly": "npm run build",
     "build": "tsc",
     "test": "npm run mocha",
-    "lint": "eslint src",
-    "lint-fix": "eslint src --fix",
+    "lint": "oxlint src test",
+    "lint-fix": "oxlint src test --fix",
     "mocha": "mocha --reporter spec -b",
     "mocha-coverage": "nyc mocha --reporter spec -b",
     "mocha-debug": "DEBUG=agenda:**,-agenda:internal:** mocha --reporter spec -b",
@@ -59,9 +59,7 @@
     "mongodb": "^6"
   },
   "devDependencies": {
-    "eslint": "^8.21.0",
     "prettier": "^2.7.1",
-    "@hokify/eslint-config": "^2.3.2",
     "@istanbuljs/nyc-config-typescript": "^1.0.2",
     "@types/chai": "^4.3.1",
     "@types/debug": "^4.1.7",
@@ -75,6 +73,7 @@
     "mocha": "10.0.0",
     "mongodb-memory-server": "^8.8.0",
     "nyc": "^15.1.0",
+    "oxlint": "^1.63.0",
     "sinon": "14.0.0",
     "standard-version": "^9.5.0",
     "ts-node": "^10.9.1",

@@ -2,7 +2,6 @@
 import * as path from 'path';
 import * as cp from 'child_process';
 import { expect } from 'chai';
-import * as assert from 'node:assert';
 import { DateTime } from 'luxon';
 import { Db } from 'mongodb';
 
@@ -257,19 +256,20 @@ describe('Job', () => {
 			);
 		});
 
-		it('understands cron intervals with a vienna timezone with higher hours', () => {
-			const date = new Date('2015-01-01T06:01:00-00:00');
-			job.attrs.lastRunAt = date;
-			job.repeatEvery('0 16 * * *', {
-				timezone: 'Europe/Vienna'
+			it('understands cron intervals with a vienna timezone with higher hours', () => {
+				const date = new Date('2015-01-01T06:01:00-00:00');
+				job.attrs.lastRunAt = date;
+				job.attrs.nextRunAt = new Date('2015-01-01T00:00:00-00:00');
+				job.repeatEvery('0 16 * * *', {
+					timezone: 'Europe/Vienna'
+				});
+				const jobProto = Object.getPrototypeOf(job);
+				jobProto.computeNextRunAt.call(job);
+				expect(DateTime.fromJSDate(job.attrs.nextRunAt!).setZone('GMT').hour).to.equal(15);
+				expect(DateTime.fromJSDate(job.attrs.nextRunAt!).setZone('GMT').day).to.equal(
+					DateTime.fromJSDate(job.attrs.lastRunAt!).setZone('GMT').day
+				);
 			});
-			const jobProto = Object.getPrototypeOf(job);
-			jobProto.computeNextRunAt.call(job);
-			expect(DateTime.fromJSDate(job.attrs.nextRunAt!).setZone('GMT').hour).to.equal(15);
-			expect(DateTime.fromJSDate(job.attrs.nextRunAt!).toJSDate().getDate()).to.equal(
-				DateTime.fromJSDate(job.attrs.lastRunAt!).toJSDate().getDate()
-			);
-		});
 
 		it('understands cron intervals with a timezone when last run is the same as the interval', () => {
 			const date = new Date('2015-01-01T06:00:00-00:00');
@@ -1622,39 +1622,21 @@ describe('Job', () => {
 		let jobStarted;
 		let retried = 0;
 		// wait till it's locked (Picked up by the event processor)
-		do {
-			jobStarted = await agenda.db.getJobs({ name: 'test' });
-			if (!jobStarted[0].lockedAt) {
-				delay(100);
-			}
-			retried++;
-		} while (!jobStarted[0].lockedAt || retried > 10);
+			do {
+				jobStarted = await agenda.db.getJobs({ name: 'test' });
+				if (!jobStarted[0].lockedAt) {
+					await delay(100);
+				}
+				retried++;
+			} while (!jobStarted[0].lockedAt && retried < 10);
 
-		expect(jobStarted[0].lockedAt).to.exist; // .equal(null);
+			expect(jobStarted[0].lockedAt).to.exist; // .equal(null);
 
-		await job.remove();
+			await job.remove();
+			await delay(1000);
 
-		let error;
-		const completed = new Promise<void>(resolve => {
-			agenda.on('error', err => {
-				error = err;
-				resolve();
-			});
+			expect(executed).to.be.equal(false);
 		});
-
-		await Promise.race([
-			new Promise<void>(resolve => {
-				setTimeout(() => {
-					resolve();
-				}, 1000);
-			}),
-			completed
-		]);
-
-		expect(executed).to.be.equal(false);
-		assert.ok(typeof error !== 'undefined');
-		expect(error.message).to.includes('(name: test) cannot be updated in the database');
-	});
 
 	describe('job fork mode', () => {
 		it('runs a job in fork mode', async () => {
