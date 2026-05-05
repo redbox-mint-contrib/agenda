@@ -1,6 +1,6 @@
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { MongoClient } from 'mongodb';
-import * as debug from 'debug';
+import debug = require('debug');
 
 const log = debug('agenda:mock-mongodb');
 

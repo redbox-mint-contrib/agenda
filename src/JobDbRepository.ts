@@ -1,4 +1,4 @@
-import * as debug from 'debug';
+import debug = require('debug');
 import {
 	Collection,
 	Db,

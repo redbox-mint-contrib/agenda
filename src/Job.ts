@@ -1,5 +1,5 @@
-import * as date from 'date.js';
-import * as debug from 'debug';
+import date = require('date.js');
+import debug = require('debug');
 import { ObjectId } from 'mongodb';
 import { ChildProcess, fork } from 'child_process';
 import type { Agenda } from './index';

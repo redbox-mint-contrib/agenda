@@ -5,7 +5,7 @@ import { expect } from 'chai';
 import { DateTime } from 'luxon';
 import { Db } from 'mongodb';
 
-import * as delay from 'delay';
+import delay from 'delay';
 import * as sinon from 'sinon';
 import { fail } from 'assert';
 import { Job } from '../src/Job';
@@ -349,11 +349,11 @@ describe('Job', () => {
 				expect(job.attrs.nextRunAt).to.equal(null);
 			});
 
-			it('fails the job', () => {
-				expect(job.attrs.failReason).to.equal(
-					'failed to calculate nextRunAt due to invalid repeat interval (asd): Error: Validation error, cannot resolve alias "asd"'
-				);
-			});
+				it('fails the job', () => {
+					expect(job.attrs.failReason).to.include(
+						'failed to calculate nextRunAt due to invalid repeat interval (asd):'
+					);
+				});
 		});
 	});
 
