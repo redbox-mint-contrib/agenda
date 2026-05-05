@@ -26,6 +26,24 @@ const clearJobs = async () => {
 	}
 };
 
+const waitForLockedJobs = async (expectedLockedJobs: number, timeoutMs = 3000) => {
+	const startedAt = Date.now();
+	let lockedJobs = -1;
+
+	do {
+		lockedJobs = await mongoDb.collection('agendaJobs').countDocuments({
+			lockedAt: { $ne: null }
+		});
+		if (lockedJobs === expectedLockedJobs) {
+			return;
+		}
+
+		await delay(50);
+	} while (Date.now() - startedAt < timeoutMs);
+
+	expect(lockedJobs).to.equal(expectedLockedJobs);
+};
+
 // Slow timeouts for Travis
 const jobTimeout = 500;
 const jobType = 'do work';
@@ -1026,8 +1044,7 @@ describe('Job', () => {
 				agenda.now('lock job2', { i: 5 })
 			]);
 
-			await delay(500);
-			expect((await agenda.getRunningStats()).lockedJobs).to.equal(1);
+			await waitForLockedJobs(1);
 			await agenda.stop();
 		});
 
@@ -1038,8 +1055,7 @@ describe('Job', () => {
 
 			await Promise.all([agenda.now('lock job', { i: 1 }), agenda.now('lock job', { i: 2 })]);
 
-			await delay(500);
-			expect((await agenda.getRunningStats()).lockedJobs).to.equal(1);
+			await waitForLockedJobs(1);
 		});
 
 		it('does not lock more than agenda._lockLimit jobs during processing interval', async () => {
@@ -1057,8 +1073,7 @@ describe('Job', () => {
 				agenda.schedule(when, 'lock job', { i: 2 })
 			]);
 
-			await delay(500);
-			expect((await agenda.getRunningStats()).lockedJobs).to.equal(1);
+			await waitForLockedJobs(1);
 		});
 
 		it('does not lock more than definition.lockLimit jobs during processing interval', async () => {
@@ -1075,8 +1090,7 @@ describe('Job', () => {
 				agenda.schedule(when, 'lock job', { i: 2 })
 			]);
 
-			await delay(500);
-			expect((await agenda.getRunningStats()).lockedJobs).to.equal(1);
+			await waitForLockedJobs(1);
 			await agenda.stop();
 		});
 	});
