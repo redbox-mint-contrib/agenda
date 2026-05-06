@@ -5,12 +5,19 @@ import type { Db, Filter, MongoClientOptions, Sort } from 'mongodb';
 import { SortDirection } from 'mongodb';
 import { ForkOptions } from 'child_process';
 import type { IJobDefinition } from './types/JobDefinition';
-import type { IAgendaConfig } from './types/AgendaConfig';
+import type {
+	IAgendaConfig,
+	IAgendaConstructorConfig,
+	ISqsAgendaConstructorConfig
+} from './types/AgendaConfig';
 import type { IDatabaseOptions, IDbConfig, IMongoOptions } from './types/DbOptions';
 import type { IAgendaStatus } from './types/AgendaStatus';
 import type { IJobParameters } from './types/JobParameters';
 import { Job, JobWithId } from './Job';
-import { JobDbRepository } from './JobDbRepository';
+import { UnsupportedFeatureError } from './errors/UnsupportedFeatureError';
+import { MongoQueueDriver } from './mongodb/MongoQueueDriver';
+import type { QueueDriver } from './queue/QueueDriver';
+import { SqsQueueDriver } from './sqs/SqsQueueDriver';
 import { JobPriority, parsePriority } from './utils/priority';
 import { JobProcessor } from './JobProcessor';
 import { calculateProcessEvery } from './utils/processEvery';
@@ -19,6 +26,7 @@ import { getCallerFilePath } from './utils/stack';
 const log = debug('agenda');
 
 const DefaultOptions = {
+	backend: 'mongodb' as const,
 	processEvery: 5000,
 	defaultConcurrency: 5,
 	maxConcurrency: 20,
@@ -42,7 +50,7 @@ export class Agenda extends EventEmitter {
 		options?: ForkOptions;
 	};
 
-	db: JobDbRepository;
+	db: QueueDriver;
 
 	// internally used
 	on(event: 'processJob', listener: (job: JobWithId) => void): this;
@@ -70,6 +78,10 @@ export class Agenda extends EventEmitter {
 
 	private jobProcessor?: JobProcessor;
 
+	private processJobListener?: (job: JobWithId) => void;
+
+	private isStarted = false;
+
 	readonly ready: Promise<void>;
 
 	isActiveJobProcessor(): boolean {
@@ -87,6 +99,11 @@ export class Agenda extends EventEmitter {
 
 	async getRunningStats(fullDetails = false): Promise<IAgendaStatus> {
 		if (!this.jobProcessor) {
+			if (this.attrs.backend === 'sqs') {
+				throw new UnsupportedFeatureError(
+					'getRunningStats() is only supported for MongoDB backends'
+				);
+			}
 			throw new Error('agenda not running!');
 		}
 		return this.jobProcessor.getStatus(fullDetails);
@@ -97,25 +114,13 @@ export class Agenda extends EventEmitter {
 	 * @param {Function} cb - Callback after Agenda has started and connected to mongo
 	 */
 	constructor(
-		config: {
-			name?: string;
-			defaultConcurrency?: number;
-			processEvery?: string | number;
-			maxConcurrency?: number;
-			defaultLockLimit?: number;
-			lockLimit?: number;
-			defaultLockLifetime?: number;
-			// eslint-disable-next-line @typescript-eslint/ban-types
-		} & (IDatabaseOptions | IMongoOptions | {}) &
-			IDbConfig & {
-				forkHelper?: { path: string; options?: ForkOptions };
-				forkedWorker?: boolean;
-			} = DefaultOptions,
+		config: IAgendaConstructorConfig = DefaultOptions,
 		cb?: (error?: Error) => void
 	) {
 		super();
 
 		this.attrs = {
+			backend: config.backend ?? DefaultOptions.backend,
 			name: config.name || '',
 			processEvery: calculateProcessEvery(config.processEvery) || DefaultOptions.processEvery,
 			defaultConcurrency: config.defaultConcurrency || DefaultOptions.defaultConcurrency,
@@ -123,7 +128,7 @@ export class Agenda extends EventEmitter {
 			defaultLockLimit: config.defaultLockLimit || DefaultOptions.defaultLockLimit,
 			lockLimit: config.lockLimit || DefaultOptions.lockLimit,
 			defaultLockLifetime: config.defaultLockLifetime || DefaultOptions.defaultLockLifetime, // 10 minute default lockLifetime
-			sort: config.sort || DefaultOptions.sort
+			sort: (config as IDbConfig).sort || DefaultOptions.sort
 		};
 
 		this.forkedWorker = config.forkedWorker;
@@ -133,8 +138,11 @@ export class Agenda extends EventEmitter {
 			this.once('ready', resolve);
 		});
 
-		if (this.hasDatabaseConfig(config)) {
-			this.db = new JobDbRepository(this, config);
+		if (this.hasSqsConfig(config)) {
+			this.db = new SqsQueueDriver(this, config.sqs);
+			this.db.connect();
+		} else if (this.hasDatabaseConfig(config)) {
+			this.db = new MongoQueueDriver(this, config);
 			this.db.connect();
 		}
 
@@ -151,7 +159,11 @@ export class Agenda extends EventEmitter {
 		collection?: string,
 		options?: MongoClientOptions
 	): Promise<Agenda> {
-		this.db = new JobDbRepository(this, { db: { address, collection, options } });
+		if (this.attrs.backend !== 'mongodb') {
+			throw new UnsupportedFeatureError('database() is only supported for MongoDB backends');
+		}
+
+		this.db = new MongoQueueDriver(this, { db: { address, collection, options } });
 		await this.db.connect();
 		return this;
 	}
@@ -162,7 +174,11 @@ export class Agenda extends EventEmitter {
 	 * @param collection
 	 */
 	async mongo(mongo: Db, collection?: string): Promise<Agenda> {
-		this.db = new JobDbRepository(this, { mongo, db: { collection } });
+		if (this.attrs.backend !== 'mongodb') {
+			throw new UnsupportedFeatureError('mongo() is only supported for MongoDB backends');
+		}
+
+		this.db = new MongoQueueDriver(this, { mongo, db: { collection } });
 		await this.db.connect();
 		return this;
 	}
@@ -182,6 +198,13 @@ export class Agenda extends EventEmitter {
 		config: unknown
 	): config is (IDatabaseOptions | IMongoOptions) & IDbConfig {
 		return !!((config as IDatabaseOptions)?.db?.address || (config as IMongoOptions)?.mongo);
+	}
+
+	private hasSqsConfig(config: unknown): config is ISqsAgendaConstructorConfig {
+		return (
+			(config as ISqsAgendaConstructorConfig)?.backend === 'sqs' &&
+			!!(config as ISqsAgendaConstructorConfig)?.sqs
+		);
 	}
 
 	/**
@@ -426,6 +449,12 @@ export class Agenda extends EventEmitter {
 		data?: unknown,
 		options?: { timezone?: string; skipImmediate?: boolean; forkMode?: boolean }
 	): Promise<Job<any> | Job<any>[]> {
+		if (this.attrs.backend === 'sqs') {
+			throw new UnsupportedFeatureError(
+				'SQS backend does not support every(). Use an external scheduler to enqueue recurring jobs.'
+			);
+		}
+
 		/**
 		 * Internal method to setup job that gets run every interval
 		 * @param {Number} interval run every X interval
@@ -526,45 +555,59 @@ export class Agenda extends EventEmitter {
 			this.attrs.processEvery
 		);
 		await this.ready;
-		if (this.jobProcessor) {
+		if (this.isStarted) {
 			log('Agenda.start was already called, ignoring');
 			return;
 		}
 
-		this.jobProcessor = new JobProcessor(
-			this,
-			this.attrs.maxConcurrency,
-			this.attrs.lockLimit,
-			this.attrs.processEvery
-		);
+		if (this.attrs.backend === 'mongodb') {
+			this.jobProcessor = new JobProcessor(
+				this,
+				this.attrs.maxConcurrency,
+				this.attrs.lockLimit,
+				this.attrs.processEvery
+			);
 
-		this.on('processJob', this.jobProcessor.process.bind(this.jobProcessor));
+			this.processJobListener = this.jobProcessor.process.bind(this.jobProcessor);
+			this.on('processJob', this.processJobListener);
+		}
+
+		await this.db.start();
+		this.isStarted = true;
 	}
 
 	/**
 	 * Clear the interval that processes the jobs and unlocks all currently locked jobs
 	 */
 	async stop(): Promise<void> {
-		if (!this.jobProcessor) {
+		if (!this.isStarted) {
 			log('Agenda.stop called, but agenda has never started!');
 			return;
 		}
 
 		log('Agenda.stop called, clearing interval for processJobs()');
 
-		const lockedJobs = this.jobProcessor.stop();
+		if (this.jobProcessor) {
+			const lockedJobs = this.jobProcessor.stop();
 
-		log('Agenda._unlockJobs()');
-		const jobIds = lockedJobs?.map(job => job.attrs._id) || [];
+			log('Agenda._unlockJobs()');
+			const jobIds = lockedJobs?.map(job => job.attrs._id) || [];
 
-		if (jobIds.length > 0) {
-			log('about to unlock jobs with ids: %O', jobIds);
-			await this.db.unlockJobs(jobIds);
+			if (jobIds.length > 0) {
+				log('about to unlock jobs with ids: %O', jobIds);
+				await this.db.unlockJobs(jobIds);
+			}
+
+			if (this.processJobListener) {
+				this.off('processJob', this.processJobListener);
+				this.processJobListener = undefined;
+			}
+
+			this.jobProcessor = undefined;
 		}
 
-		this.off('processJob', this.jobProcessor.process.bind(this.jobProcessor));
-
-		this.jobProcessor = undefined;
+		await this.db.stop();
+		this.isStarted = false;
 	}
 }
 
@@ -577,3 +620,5 @@ export * from './types/JobParameters';
 export * from './types/DbOptions';
 
 export * from './Job';
+
+export * from './errors/UnsupportedFeatureError';

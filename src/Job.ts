@@ -3,6 +3,7 @@ import debug = require('debug');
 import { ObjectId } from 'mongodb';
 import { ChildProcess, fork } from 'child_process';
 import type { Agenda } from './index';
+import { UnsupportedFeatureError } from './errors/UnsupportedFeatureError';
 import type { DefinitionProcessor } from './types/JobDefinition';
 import { IJobParameters, datefields, TJobDatefield } from './types/JobParameters';
 import { JobPriority, parsePriority } from './utils/priority';
@@ -220,6 +221,12 @@ export class Job<DATA = unknown | void> {
 	}
 
 	private async fetchStatus(): Promise<void> {
+		if (this.agenda.attrs.backend !== 'mongodb') {
+			throw new UnsupportedFeatureError(
+				'Job status inspection is only supported for MongoDB backends'
+			);
+		}
+
 		const dbJob = await this.agenda.db.getJobs({ _id: this.attrs._id });
 		if (!dbJob || dbJob.length === 0) {
 			// @todo: should we just return false instead? a finished job could have been removed from database,
@@ -319,7 +326,7 @@ export class Job<DATA = unknown | void> {
 		this.attrs.lockedAt = new Date();
 		this.attrs.progress = progress;
 
-		await this.agenda.db.saveJobState(this);
+		await this.agenda.db.touch(this);
 	}
 
 	private computeNextRunAt() {
@@ -369,6 +376,10 @@ export class Job<DATA = unknown | void> {
 			log('[%s:%s] starting job', this.attrs.name, this.attrs._id);
 
 			if (this.attrs.fork) {
+				if (this.agenda.attrs.backend !== 'mongodb') {
+					throw new UnsupportedFeatureError('SQS backend does not support forkMode()');
+				}
+
 				if (!this.agenda.forkHelper) {
 					throw new Error('no forkHelper specified, you need to set a path to a helper script');
 				}
@@ -437,11 +448,11 @@ export class Job<DATA = unknown | void> {
 			this.attrs.lockedAt = undefined;
 			try {
 				await this.agenda.db.saveJobState(this);
-				log('[%s:%s] was saved successfully to MongoDB', this.attrs.name, this.attrs._id);
+				log('[%s:%s] job state saved successfully', this.attrs.name, this.attrs._id);
 			} catch (err) {
 				// in case this fails, we ignore it
 				// this can e.g. happen if the job gets removed during the execution
-				log('[%s:%s] was not saved to MongoDB', this.attrs.name, this.attrs._id, err);
+				log('[%s:%s] job state was not saved', this.attrs.name, this.attrs._id, err);
 			}
 
 			this.agenda.emit('complete', this);

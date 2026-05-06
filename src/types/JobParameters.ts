@@ -1,5 +1,11 @@
 import { Filter, ObjectId } from 'mongodb';
 
+export interface ISqsJobParameters {
+	receiptHandle: string;
+	messageId?: string;
+	receiveCount: number;
+}
+
 export interface IJobParameters<DATA = unknown | void> {
 	_id?: ObjectId;
 
@@ -35,6 +41,8 @@ export interface IJobParameters<DATA = unknown | void> {
 
 	/** forks a new node sub process for executing this job */
 	fork?: boolean;
+
+	sqs?: ISqsJobParameters;
 }
 
 export type TJobDatefield = keyof Pick<

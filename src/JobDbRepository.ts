@@ -15,6 +15,7 @@ import type { Agenda } from './index';
 import type { IDatabaseOptions, IDbConfig, IMongoOptions } from './types/DbOptions';
 import type { IJobParameters } from './types/JobParameters';
 import { hasMongoProtocol } from './utils/hasMongoProtocol';
+import type { QueueDriver } from './queue/QueueDriver';
 
 
 const log = debug('agenda:db');
@@ -22,7 +23,9 @@ const log = debug('agenda:db');
 /**
  * @class
  */
-export class JobDbRepository {
+export class JobDbRepository implements QueueDriver {
+	readonly backend = 'mongodb' as const;
+
 	collection: Collection<IJobParameters>;
 
 	constructor(
@@ -54,6 +57,10 @@ export class JobDbRepository {
 	private hasDatabaseConfig(connectOptions: unknown): connectOptions is IDatabaseOptions {
 		return !!(connectOptions as IDatabaseOptions)?.db?.address;
 	}
+
+	async start(): Promise<void> {}
+
+	async stop(): Promise<void> {}
 
 	async getJobById(id: string) {
 		return this.collection.findOne({ _id: new ObjectId(id) });
@@ -275,6 +282,10 @@ export class JobDbRepository {
 				`job ${id} (name: ${job.attrs.name}) cannot be updated in the database, maybe it does not exist anymore?`
 			);
 		}
+	}
+
+	async touch(job: Job<any>): Promise<void> {
+		await this.saveJobState(job);
 	}
 
 	/**
